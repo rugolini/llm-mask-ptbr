@@ -202,6 +202,16 @@ def echo(received):
 
 
 class OperationTest(ProxyCase):
+    async def test_scan_tells_what_a_text_holds_without_forwarding_it(self):
+        async with self.proxy() as client:
+            personal = await client.post("/_mask/scan", json={"text": "Ligar para Maria Souza, CPF 529.982.247-25"})
+            plain = await client.post("/_mask/scan", json={"text": "Qual a capital da França?"})
+            malformed = await client.post("/_mask/scan", json={"texto": "x"})
+        self.assertEqual(personal.json(), {"found": {"PESSOA": 1, "CPF": 1}})
+        self.assertEqual(plain.json(), {"found": {}})
+        self.assertEqual(malformed.status_code, 400)
+        self.assertEqual(self.seen, [])
+
     async def test_shadow_mode_forwards_the_original_and_only_counts_what_it_would_mask(self):
         self.reply = echo
         with self.assertLogs("llm_mask_ptbr", "INFO") as logs:

@@ -102,6 +102,14 @@ def create_app(masker, upstream, mode="mask", unmasked_models=(), client=None, n
             return JSONResponse({"status": "ok", "mode": mode})
         if path == "/_mask/stats":
             return JSONResponse({"mode": mode, "requests": stats["requests"], "found": dict(stats["found"])})
+        if path == "/_mask/scan" and request.method == "POST":
+            try:
+                text = json.loads(await request.body())["text"]
+            except (ValueError, KeyError, TypeError):
+                text = None
+            if not isinstance(text, str):
+                return _error(400, 'expected a JSON object with a "text" string')
+            return JSONResponse({"found": masker.scan(text)})
         try:
             if request.method in ("GET", "HEAD"):
                 reply = await forward(request, None)

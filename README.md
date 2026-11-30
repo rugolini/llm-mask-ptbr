@@ -181,6 +181,12 @@ Num agente dentro do Docker, ponha o proxy na mesma rede e troque o endereço do
 curl http://127.0.0.1:8400/_mask/stats
 ```
 
+Para saber o que um texto contém sem mandar nada adiante (devolve só a contagem por tipo, nunca os valores):
+
+```bash
+curl -s http://127.0.0.1:8400/_mask/scan -d '{"text": "Ligar para Maria Souza"}'
+```
+
 ```bash
 docker compose logs llm-mask | tail
 ```
