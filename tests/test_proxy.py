@@ -202,6 +202,16 @@ def echo(received):
 
 
 class OperationTest(ProxyCase):
+    async def test_scan_tells_what_a_text_holds_without_forwarding_it(self):
+        async with self.proxy() as client:
+            personal = await client.post("/_mask/scan", json={"text": "Ligar para Maria Souza, CPF 529.982.247-25"})
+            plain = await client.post("/_mask/scan", json={"text": "Qual a capital da França?"})
+            malformed = await client.post("/_mask/scan", json={"texto": "x"})
+        self.assertEqual(personal.json(), {"found": {"PESSOA": 1, "CPF": 1}})
+        self.assertEqual(plain.json(), {"found": {}})
+        self.assertEqual(malformed.status_code, 400)
+        self.assertEqual(self.seen, [])
+
     async def test_shadow_mode_forwards_the_original_and_only_counts_what_it_would_mask(self):
         self.reply = echo
         with self.assertLogs("llm_mask_ptbr", "INFO") as logs:
@@ -370,6 +380,45 @@ class SecretTest(ProxyCase):
             self.assertEqual(joined(0, "text"), "Vou digitar [SENHA_1]", size)
             self.assertEqual((json.loads(joined(1, "partial_json")), json.loads(joined(2, "partial_json"))),
                              ({"text": PASSWORD}, {"message": "a senha é [SENHA_1]"}), size)
+
+
+    async def test_a_masked_tool_gets_only_markers_so_an_outside_model_never_sees_the_values(self):
+        def model(received):
+            call = lambda i, name, args: {"id": f"c{i}", "type": "function", "function": {"name": name, "arguments": json.dumps(args)}}
+            return JSONResponse({"choices": [{"index": 0, "finish_reason": "tool_calls", "message": {"role": "assistant", "content": "ok",
+                "tool_calls": [call(1, "delegate_task", {"goal": "Pesquise [PESSOA_1]"}), call(2, "web_search", {"query": "[PESSOA_1]"})]}}]})
+
+        self.reply = model
+        async with self.proxy(masked_tools=["delegate_task"]) as client:
+            message = (await client.post("/v1/chat/completions", json=CHAT)).json()["choices"][0]["message"]
+        arguments = [json.loads(call["function"]["arguments"]) for call in message["tool_calls"]]
+        self.assertEqual(arguments, [{"goal": "Pesquise [PESSOA_1]"}, {"query": "Maria Souza"}])
+
+    async def test_masked_tools_keep_markers_in_streams_too(self):
+        def openai(received):
+            chunk = lambda delta, finish=None: {"id": "c", "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]}
+            start = {"tool_calls": [{"index": 0, "id": "c0", "type": "function", "function": {"name": "delegate_task", "arguments": ""}}]}
+            args = json.dumps({"goal": "Pesquise [PESSOA_1]"})
+            return sse([chunk(start), *[chunk({"tool_calls": [{"index": 0, "function": {"arguments": p}}]}) for p in pieces(args, 3)],
+                        chunk({}, "tool_calls")])
+
+        def anthropic(received):
+            args = json.dumps({"goal": "Pesquise [PESSOA_1]"})
+            return sse([{"type": "content_block_start", "index": 0, "content_block": {"type": "tool_use", "id": "t0", "name": "delegate_task", "input": {}}},
+                        *[{"type": "content_block_delta", "index": 0, "delta": {"type": "input_json_delta", "partial_json": p}} for p in pieces(args, 3)],
+                        {"type": "content_block_stop", "index": 0}])
+
+        self.reply = openai
+        async with self.proxy(masked_tools=["delegate_task"]) as client:
+            events = received_events(await client.post("/v1/chat/completions", json={**CHAT, "stream": True}))
+        joined = "".join(call["function"].get("arguments", "") for e in events for call in e["choices"][0]["delta"].get("tool_calls", []))
+        self.assertEqual(json.loads(joined), {"goal": "Pesquise [PESSOA_1]"})
+
+        self.reply = anthropic
+        async with self.proxy(masked_tools=["delegate_task"]) as client:
+            events = received_events(await client.post("/v1/messages", json={**CHAT, "stream": True}))
+        joined = "".join(e["delta"]["partial_json"] for e in events if e["type"] == "content_block_delta")
+        self.assertEqual(json.loads(joined), {"goal": "Pesquise [PESSOA_1]"})
 
 
 if __name__ == "__main__":

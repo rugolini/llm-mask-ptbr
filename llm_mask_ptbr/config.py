@@ -25,6 +25,7 @@ class Settings:
     notice: str | None = None
     secrets: list = field(default_factory=list)
     secret_tools: list = field(default_factory=list)
+    masked_tools: list = field(default_factory=list)
     host: str = "0.0.0.0"
     port: int = 8400
 

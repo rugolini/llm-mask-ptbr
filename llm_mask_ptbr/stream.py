@@ -10,9 +10,10 @@ def _json_escaped(value):
 class StreamRestorer:
     """Restores tokens in a server-sent event stream, holding back a token that is cut between two events."""
 
-    def __init__(self, masker, secret_tools=()):
+    def __init__(self, masker, secret_tools=(), masked_tools=()):
         self.masker = masker
         self.secret_tools = set(secret_tools)
+        self.masked_tools = set(masked_tools)
         self.tools = {}
         self.buffer = b""
         self.held = {}
@@ -56,7 +57,8 @@ class StreamRestorer:
             if delta.get("type") == "text_delta":
                 delta["text"] = self._push(key, delta["text"])
             elif delta.get("type") == "input_json_delta":
-                delta["partial_json"] = self._push(key, delta["partial_json"], _json_escaped, self.tools.get(key) in self.secret_tools)
+                delta["partial_json"] = self._push(key, delta["partial_json"], _json_escaped, self.tools.get(key) in self.secret_tools,
+                                                    self.tools.get(key) in self.masked_tools)
             if key in self.held:
                 self.kinds[key] = delta.get("type")
         elif data.get("type") == "content_block_stop" and key in self.held:
@@ -78,7 +80,8 @@ class StreamRestorer:
                 if function.get("name"):
                     self.tools[key] = function["name"]
                 if isinstance(function.get("arguments"), str):
-                    function["arguments"] = self._push(key, function["arguments"], _json_escaped, self.tools.get(key) in self.secret_tools)
+                    function["arguments"] = self._push(key, function["arguments"], _json_escaped, self.tools.get(key) in self.secret_tools,
+                                                       self.tools.get(key) in self.masked_tools)
             if choice.get("finish_reason"):
                 for key in [key for key in self.held if key[1] == index]:
                     rest = self.held.pop(key)
@@ -87,7 +90,9 @@ class StreamRestorer:
                     else:
                         delta.setdefault("tool_calls", []).append({"index": key[2], "function": {"arguments": rest}})
 
-    def _push(self, key, text, escape=lambda value: value, secrets=False):
+    def _push(self, key, text, escape=lambda value: value, secrets=False, keep=False):
+        if keep:
+            return text
         text = self.held.pop(key, "") + text
         partial = PARTIAL_TOKEN.search(text)
         if partial:
