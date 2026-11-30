@@ -43,10 +43,13 @@ async def _stream(reply, restorer=None):
         await reply.aclose()
 
 
-def create_app(masker, upstream, mode="mask", unmasked_models=(), client=None, notice=NOTICE, secret_tools=()):
-    secret_tools = set(secret_tools)
+def create_app(masker, upstream, mode="mask", unmasked_models=(), client=None, notice=NOTICE, secret_tools=(), masked_tools=()):
+    secret_tools, masked_tools = set(secret_tools), set(masked_tools)
 
     def for_tool(name):
+        # A masked tool hands its arguments to a model outside the mask (a delegated subagent): it keeps the markers.
+        if name in masked_tools:
+            return lambda text: text
         return lambda text: masker.restore(text, secrets=name in secret_tools)
 
     client = client or httpx.AsyncClient(timeout=httpx.Timeout(600, connect=10))
@@ -59,7 +62,7 @@ def create_app(masker, upstream, mode="mask", unmasked_models=(), client=None, n
 
     async def restored(reply):
         if reply.headers.get("content-type", "").startswith("text/event-stream"):
-            return StreamingResponse(_stream(reply, StreamRestorer(masker, secret_tools)), reply.status_code, _headers(reply.headers))
+            return StreamingResponse(_stream(reply, StreamRestorer(masker, secret_tools, masked_tools)), reply.status_code, _headers(reply.headers))
         try:
             raw = (await reply.aread()).decode()
         finally:

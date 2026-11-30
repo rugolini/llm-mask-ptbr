@@ -227,6 +227,14 @@ argumentos das ferramentas listadas em `secret_tools`:
 secret_tools: [browser_type]   # só esta ferramenta recebe a senha de verdade
 ```
 
+O caminho inverso existe para ferramentas que entregam o texto a **outro modelo**, fora da máscara (um subagente delegado,
+por exemplo). As listadas em `masked_tools` recebem só os marcadores, nunca os valores reais:
+
+```yaml
+masked_tools: [delegate_task]   # o subagente vê [PESSOA_1], não o nome
+```
+
+
 Assim uma página maliciosa que mande o modelo "pesquisar por `[SENHA_1]`" ou enviá-la numa mensagem recebe o marcador,
 não a senha. Liste só ferramentas que escrevem num campo; nunca busca na web, envio de mensagem, pedido HTTP ou terminal.
 
