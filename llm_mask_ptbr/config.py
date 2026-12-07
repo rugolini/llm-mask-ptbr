@@ -28,6 +28,8 @@ class Settings:
     masked_tools: list = field(default_factory=list)
     host: str = "0.0.0.0"
     port: int = 8400
+    tls_cert: str = ""
+    tls_key: str = ""
 
 
 def _read(path):
@@ -49,11 +51,13 @@ def load(path=None, env=os.environ):
     if unknown := set(data) - known:
         raise ValueError(f"unknown settings: {sorted(unknown)}")
     settings = Settings(**data, dictionary=terms, secrets=secrets)
-    for name in ("upstream", "mode", "vault", "host", "port"):
+    for name in ("upstream", "mode", "vault", "host", "port", "tls_cert", "tls_key"):
         if value := env.get(f"LLM_MASK_{name.upper()}"):
             setattr(settings, name, int(value) if name == "port" else value)
     if not settings.upstream:
         raise ValueError("upstream is required (settings file or LLM_MASK_UPSTREAM)")
+    if bool(settings.tls_cert) != bool(settings.tls_key):
+        raise ValueError("tls_cert and tls_key go together: set both to serve HTTPS, or neither")
     if settings.mode not in MODES:
         raise ValueError(f"mode must be one of {MODES}, got {settings.mode!r}")
     if unknown := set(settings.detectors) - set(BUILTIN):
@@ -61,6 +65,14 @@ def load(path=None, env=os.environ):
     if bad := [kind for kind in settings.dictionary if not KIND.fullmatch(kind)]:
         raise ValueError(f"dictionary kinds must be upper case letters and underscores, got {bad}")
     return settings
+
+
+def server_options(settings):
+    """What the web server is started with; a certificate and its key switch it to HTTPS."""
+    options = {"host": settings.host, "port": settings.port}
+    if settings.tls_cert:
+        options.update(ssl_certfile=settings.tls_cert, ssl_keyfile=settings.tls_key)
+    return options
 
 
 def build_masker(settings):

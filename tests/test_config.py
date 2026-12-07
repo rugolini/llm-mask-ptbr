@@ -2,7 +2,7 @@ import os
 import tempfile
 import unittest
 
-from llm_mask_ptbr.config import build_masker, load
+from llm_mask_ptbr.config import build_masker, load, server_options
 
 
 def write(folder, name, text):
@@ -59,3 +59,14 @@ allow: [suporte@exemplo.com.br]
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_a_certificate_and_its_key_make_the_proxy_serve_https_and_one_without_the_other_stops_the_start(self):
+        plain = load(None, {"LLM_MASK_UPSTREAM": "http://provider"})
+        self.assertEqual(server_options(plain), {"host": "0.0.0.0", "port": 8400})
+        secure = load(None, {"LLM_MASK_UPSTREAM": "https://api.anthropic.com", "LLM_MASK_PORT": "8443",
+                             "LLM_MASK_TLS_CERT": "/tls/cert.pem", "LLM_MASK_TLS_KEY": "/tls/key.pem"})
+        self.assertEqual(server_options(secure), {"host": "0.0.0.0", "port": 8443, "ssl_certfile": "/tls/cert.pem",
+                                                  "ssl_keyfile": "/tls/key.pem"})
+        with self.assertRaises(ValueError):
+            load(None, {"LLM_MASK_UPSTREAM": "http://provider", "LLM_MASK_TLS_CERT": "/tls/cert.pem"})
+
