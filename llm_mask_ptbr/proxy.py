@@ -54,6 +54,16 @@ def create_app(masker, upstream, mode="mask", unmasked_models=(), client=None, n
 
     client = client or httpx.AsyncClient(timeout=httpx.Timeout(600, connect=10))
     stats = {"requests": 0, "found": Counter()}
+    # Models behind a route change without notice, and some refuse sampling settings clients still send (Anthropic's newer
+    # models reject `temperature`): such a request goes again without it, and the model is remembered so the next one goes clean.
+    no_temperature = set()
+
+    async def refused_temperature(reply):
+        if reply.status_code != 400:
+            return False
+        body = await reply.aread()
+        await reply.aclose()
+        return b"temperature" in body and (b"deprecated" in body or b"not supported" in body or b"unsupported" in body)
 
     async def forward(request, content):
         url = upstream.rstrip("/") + request.url.path + (f"?{request.url.query}" if request.url.query else "")
@@ -90,7 +100,14 @@ def create_app(masker, upstream, mode="mask", unmasked_models=(), client=None, n
                 payload = add_notice(payload, notice, anthropic="/messages" in request.url.path)
         elif action == "shadow":
             transform_request(payload, lambda text: found.update(masker.scan(text)) or text)
+        model = payload.get("model")
+        if model in no_temperature:
+            payload.pop("temperature", None)
         reply = await forward(request, json.dumps(payload, ensure_ascii=False).encode())
+        if "temperature" in payload and await refused_temperature(reply):
+            no_temperature.add(model)
+            payload.pop("temperature")
+            reply = await forward(request, json.dumps(payload, ensure_ascii=False).encode())
         stats["requests"] += 1
         stats["found"] += found
         log.info(json.dumps({"path": request.url.path, "model": payload.get("model"), "action": action, "found": dict(found),

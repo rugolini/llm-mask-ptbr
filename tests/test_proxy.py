@@ -261,6 +261,28 @@ class OperationTest(ProxyCase):
         self.assertEqual((rejected.status_code, rejected.json()["error"]["message"]), (400, "invalid: Maria Souza, CPF 529.982.247-25"))
         self.assertEqual((busy.status_code, busy.text), (503, "upstream busy"))
 
+    async def test_a_model_that_refuses_temperature_gets_the_request_again_without_it_and_is_remembered(self):
+        def reply(received):
+            if "temperature" in received:
+                return JSONResponse({"type": "error", "error": {"type": "invalid_request_error",
+                                                               "message": "`temperature` is deprecated for this model."}}, 400)
+            return JSONResponse({"choices": [{"message": {"role": "assistant", "content": "ok"}}]})
+        self.reply = reply
+        async with self.proxy() as client:
+            first = await client.post("/v1/chat/completions", json={**CHAT, "temperature": 0.3})
+            second = await client.post("/v1/chat/completions", json={**CHAT, "temperature": 0.3})
+        self.assertEqual((first.status_code, second.status_code), (200, 200))
+        self.assertEqual(["temperature" in json.loads(r["raw"]) for r in self.seen], [True, False, False])
+
+    async def test_another_refusal_with_temperature_set_comes_back_whole_also_when_not_masked(self):
+        self.reply = lambda received: JSONResponse({"error": {"message": "context too long"}}, 400)
+        async with self.proxy(unmasked_models=("local",)) as client:
+            masked = await client.post("/v1/chat/completions", json={**CHAT, "temperature": 0.3})
+            local = await client.post("/v1/chat/completions", json={**CHAT, "model": "local", "temperature": 0.3})
+        self.assertEqual((masked.status_code, masked.json()["error"]["message"]), (400, "context too long"))
+        self.assertEqual((local.status_code, local.json()["error"]["message"]), (400, "context too long"))
+        self.assertEqual(len(self.seen), 2)
+
     async def test_an_unreachable_provider_is_reported_as_a_bad_gateway(self):
         def refuse(request):
             raise httpx.ConnectError("connection refused")
