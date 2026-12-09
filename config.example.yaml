@@ -33,3 +33,10 @@ allow:
 # secrets_file: secrets.txt        # one per line, next to this file
 # Tools whose arguments get the real secret. Everything else, the reply text included, keeps the token. Default: none.
 # secret_tools: [browser_type]
+# Tools that hand text to a model outside the mask get markers only:
+# masked_tools: [delegate_task]
+
+# Serve HTTPS, for a client that refuses a plain-HTTP gateway. Set both, or neither.
+# tls_cert: /tls/cert.pem
+# tls_key: /tls/key.pem
+

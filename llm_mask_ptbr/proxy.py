@@ -43,14 +43,27 @@ async def _stream(reply, restorer=None):
         await reply.aclose()
 
 
-def create_app(masker, upstream, mode="mask", unmasked_models=(), client=None, notice=NOTICE, secret_tools=()):
-    secret_tools = set(secret_tools)
+def create_app(masker, upstream, mode="mask", unmasked_models=(), client=None, notice=NOTICE, secret_tools=(), masked_tools=()):
+    secret_tools, masked_tools = set(secret_tools), set(masked_tools)
 
     def for_tool(name):
+        # A masked tool hands its arguments to a model outside the mask (a delegated subagent): it keeps the markers.
+        if name in masked_tools:
+            return lambda text: text
         return lambda text: masker.restore(text, secrets=name in secret_tools)
 
     client = client or httpx.AsyncClient(timeout=httpx.Timeout(600, connect=10))
     stats = {"requests": 0, "found": Counter()}
+    # Models behind a route change without notice, and some refuse sampling settings clients still send (Anthropic's newer
+    # models reject `temperature`): such a request goes again without it, and the model is remembered so the next one goes clean.
+    no_temperature = set()
+
+    async def refused_temperature(reply):
+        if reply.status_code != 400:
+            return False
+        body = await reply.aread()
+        await reply.aclose()
+        return b"temperature" in body and (b"deprecated" in body or b"not supported" in body or b"unsupported" in body)
 
     async def forward(request, content):
         url = upstream.rstrip("/") + request.url.path + (f"?{request.url.query}" if request.url.query else "")
@@ -59,7 +72,7 @@ def create_app(masker, upstream, mode="mask", unmasked_models=(), client=None, n
 
     async def restored(reply):
         if reply.headers.get("content-type", "").startswith("text/event-stream"):
-            return StreamingResponse(_stream(reply, StreamRestorer(masker, secret_tools)), reply.status_code, _headers(reply.headers))
+            return StreamingResponse(_stream(reply, StreamRestorer(masker, secret_tools, masked_tools)), reply.status_code, _headers(reply.headers))
         try:
             raw = (await reply.aread()).decode()
         finally:
@@ -87,7 +100,14 @@ def create_app(masker, upstream, mode="mask", unmasked_models=(), client=None, n
                 payload = add_notice(payload, notice, anthropic="/messages" in request.url.path)
         elif action == "shadow":
             transform_request(payload, lambda text: found.update(masker.scan(text)) or text)
+        model = payload.get("model")
+        if model in no_temperature:
+            payload.pop("temperature", None)
         reply = await forward(request, json.dumps(payload, ensure_ascii=False).encode())
+        if "temperature" in payload and await refused_temperature(reply):
+            no_temperature.add(model)
+            payload.pop("temperature")
+            reply = await forward(request, json.dumps(payload, ensure_ascii=False).encode())
         stats["requests"] += 1
         stats["found"] += found
         log.info(json.dumps({"path": request.url.path, "model": payload.get("model"), "action": action, "found": dict(found),
@@ -102,6 +122,14 @@ def create_app(masker, upstream, mode="mask", unmasked_models=(), client=None, n
             return JSONResponse({"status": "ok", "mode": mode})
         if path == "/_mask/stats":
             return JSONResponse({"mode": mode, "requests": stats["requests"], "found": dict(stats["found"])})
+        if path == "/_mask/scan" and request.method == "POST":
+            try:
+                text = json.loads(await request.body())["text"]
+            except (ValueError, KeyError, TypeError):
+                text = None
+            if not isinstance(text, str):
+                return _error(400, 'expected a JSON object with a "text" string')
+            return JSONResponse({"found": masker.scan(text)})
         try:
             if request.method in ("GET", "HEAD"):
                 reply = await forward(request, None)

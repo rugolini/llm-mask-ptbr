@@ -2,7 +2,7 @@ import os
 import tempfile
 import unittest
 
-from llm_mask_ptbr.config import build_masker, load
+from llm_mask_ptbr.config import build_masker, load, server_options
 
 
 def write(folder, name, text):
@@ -49,12 +49,24 @@ allow: [suporte@exemplo.com.br]
     def test_listed_secrets_are_masked_wherever_they_appear_and_tools_are_named(self):
         folder = tempfile.mkdtemp()
         write(folder, "secrets.txt", "correct-horse\n\n  battery-staple  \n")
-        path = write(folder, "config.yaml", "upstream: http://x\nsecrets: [Tr0ub4dor]\nsecrets_file: secrets.txt\nsecret_tools: [browser_type]\n")
+        path = write(folder, "config.yaml", "upstream: http://x\nsecrets: [Tr0ub4dor]\nsecrets_file: secrets.txt\nsecret_tools: [browser_type]\nmasked_tools: [delegate_task]\n")
         settings = load(path, {})
         self.assertEqual(settings.secret_tools, ["browser_type"])
+        self.assertEqual(settings.masked_tools, ["delegate_task"])
         self.assertEqual(build_masker(settings).mask("usei Tr0ub4dor, correct-horse e battery-staple"),
                          "usei [SEGREDO_1], [SEGREDO_2] e [SEGREDO_3]")
 
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_a_certificate_and_its_key_make_the_proxy_serve_https_and_one_without_the_other_stops_the_start(self):
+        plain = load(None, {"LLM_MASK_UPSTREAM": "http://provider"})
+        self.assertEqual(server_options(plain), {"host": "0.0.0.0", "port": 8400})
+        secure = load(None, {"LLM_MASK_UPSTREAM": "https://api.anthropic.com", "LLM_MASK_PORT": "8443",
+                             "LLM_MASK_TLS_CERT": "/tls/cert.pem", "LLM_MASK_TLS_KEY": "/tls/key.pem"})
+        self.assertEqual(server_options(secure), {"host": "0.0.0.0", "port": 8443, "ssl_certfile": "/tls/cert.pem",
+                                                  "ssl_keyfile": "/tls/key.pem"})
+        with self.assertRaises(ValueError):
+            load(None, {"LLM_MASK_UPSTREAM": "http://provider", "LLM_MASK_TLS_CERT": "/tls/cert.pem"})
+

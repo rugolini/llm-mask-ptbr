@@ -181,6 +181,12 @@ Num agente dentro do Docker, ponha o proxy na mesma rede e troque o endereço do
 curl http://127.0.0.1:8400/_mask/stats
 ```
 
+Para saber o que um texto contém sem mandar nada adiante (devolve só a contagem por tipo, nunca os valores):
+
+```bash
+curl -s http://127.0.0.1:8400/_mask/scan -d '{"text": "Ligar para Maria Souza"}'
+```
+
 ```bash
 docker compose logs llm-mask | tail
 ```
@@ -220,6 +226,14 @@ argumentos das ferramentas listadas em `secret_tools`:
 ```yaml
 secret_tools: [browser_type]   # só esta ferramenta recebe a senha de verdade
 ```
+
+O caminho inverso existe para ferramentas que entregam o texto a **outro modelo**, fora da máscara (um subagente delegado,
+por exemplo). As listadas em `masked_tools` recebem só os marcadores, nunca os valores reais:
+
+```yaml
+masked_tools: [delegate_task]   # o subagente vê [PESSOA_1], não o nome
+```
+
 
 Assim uma página maliciosa que mande o modelo "pesquisar por `[SENHA_1]`" ou enviá-la numa mensagem recebe o marcador,
 não a senha. Liste só ferramentas que escrevem num campo; nunca busca na web, envio de mensagem, pedido HTTP ou terminal.
